@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useState, useRef, useMemo } from "react";
 import {
   ChevronUp, ChevronDown, Trash2, Play, Loader2,
   CheckCircle2, AlertCircle, Clock, Download, Link2, Plus, X,
@@ -147,6 +147,54 @@ export function SceneCard({ scene, index, total }: SceneCardProps) {
 
   const isLoading = scene.status === "pending" || scene.status === "generating";
 
+  // ── @mention autocomplete ──────────────────────────────────────────────────
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const mentionAnchorRef = useRef(0);
+
+  const matchingRefs = useMemo(() => {
+    if (mentionQuery === null || !scene.inputReferences?.length) return [];
+    return scene.inputReferences
+      .map((ref, idx) => ({ ref, tag: `@Image${idx + 1}` }))
+      .filter(({ tag }) => tag.toLowerCase().includes(mentionQuery.toLowerCase()));
+  }, [mentionQuery, scene.inputReferences]);
+
+  const handlePromptChange = useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const val = e.target.value;
+      const cursor = e.target.selectionStart ?? 0;
+      const before = val.slice(0, cursor);
+      const m = before.match(/@(\w*)$/);
+      if (m && (scene.inputReferences?.length ?? 0) > 0) {
+        mentionAnchorRef.current = cursor - m[0].length;
+        setMentionQuery(m[1]);
+      } else {
+        setMentionQuery(null);
+      }
+      update({ prompt: val });
+    },
+    [update, scene.inputReferences]
+  );
+
+  const insertMention = useCallback(
+    (tag: string) => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      const cursor = textarea.selectionStart ?? 0;
+      const before = scene.prompt.slice(0, mentionAnchorRef.current);
+      const after = scene.prompt.slice(cursor);
+      const next = before + tag + " " + after;
+      update({ prompt: next });
+      setMentionQuery(null);
+      setTimeout(() => {
+        textarea.focus();
+        const pos = mentionAnchorRef.current + tag.length + 1;
+        textarea.setSelectionRange(pos, pos);
+      }, 0);
+    },
+    [scene.prompt, update]
+  );
+
   return (
     <div
       className={cn(
@@ -219,13 +267,39 @@ export function SceneCard({ scene, index, total }: SceneCardProps) {
           />
 
           {/* Prompt */}
-          <textarea
-            value={scene.prompt}
-            onChange={(e) => update({ prompt: e.target.value })}
-            rows={5}
-            placeholder="Describe this scene in detail..."
-            className="w-full bg-white/5 border border-white/8 rounded-xl px-4 py-3 text-sm text-slate-200 placeholder:text-slate-600 resize-none focus:outline-none focus:ring-2 focus:ring-violet-500/40 transition-all"
-          />
+          <div className="relative">
+            <textarea
+              ref={textareaRef}
+              value={scene.prompt}
+              onChange={handlePromptChange}
+              onKeyDown={(e) => { if (e.key === "Escape") setMentionQuery(null); }}
+              rows={5}
+              placeholder="Describe this scene… type @ to reference uploaded images"
+              className="w-full bg-white/5 border border-white/8 rounded-xl px-4 py-3 text-sm text-slate-200 placeholder:text-slate-600 resize-none focus:outline-none focus:ring-2 focus:ring-violet-500/40 transition-all"
+            />
+            {mentionQuery !== null && matchingRefs.length > 0 && (
+              <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-[#16162a] border border-white/10 rounded-xl shadow-2xl overflow-hidden">
+                <p className="px-3 pt-2 pb-1 text-[10px] text-slate-500 uppercase tracking-wider font-medium">
+                  Reference Images
+                </p>
+                {matchingRefs.map(({ ref, tag }) => (
+                  <button
+                    key={tag}
+                    onMouseDown={(e) => { e.preventDefault(); insertMention(tag); }}
+                    className="flex items-center gap-3 w-full px-3 py-2 hover:bg-white/8 transition-colors text-left"
+                  >
+                    {ref.preview && (
+                      <img src={ref.preview} alt="" className="w-9 h-9 object-cover rounded-lg shrink-0 border border-white/10" />
+                    )}
+                    <div className="flex flex-col">
+                      <span className="text-sm font-mono text-violet-300">{tag}</span>
+                      <span className="text-[10px] text-slate-500 capitalize">{ref.referenceType}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* Image frames */}
           <div className="grid grid-cols-2 gap-3">
